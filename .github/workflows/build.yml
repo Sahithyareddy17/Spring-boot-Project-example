@@ -4,27 +4,28 @@ on:
   workflow_call:
     inputs:
       java_version:
-        required: false
         type: string
+        required: false
         default: "17"
       mvn_goals:
-        required: false
         type: string
+        required: false
         default: "clean verify -B -ntp"
     secrets:
-      # Optional: pass through if your build needs them (private repos, etc.)
+      # Optional. Provide only if you need a custom ~/.m2/settings.xml
       MAVEN_SETTINGS_XML:
         required: false
     outputs:
       sha:
         description: "Commit SHA used for artifact naming"
-        value: ${{ jobs.build.outputs.sha }}
+value: ${{ jobs.build.outputs.sha }}
  
 jobs:
   build:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.setsha.outputs.sha }}
+ 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,27 +37,30 @@ jobs:
           java-version: ${{ inputs.java_version }}
           cache: maven
  
-      - name: (Optional) settings.xml
-        if: secrets.MAVEN_SETTINGS_XML != ''
+      # ✅ No 'if:' expression referencing secrets; we check inside the script
+      - name: (Optional) write ~/.m2/settings.xml
+        env:
+          MAVEN_SETTINGS_XML: ${{ secrets.MAVEN_SETTINGS_XML }}
         run: |
-          mkdir -p ~/.m2
-          echo "${{ secrets.MAVEN_SETTINGS_XML }}" > ~/.m2/settings.xml
+          if [ -n "${MAVEN_SETTINGS_XML:-}" ]; then
+            echo "Writing Maven settings.xml"
+            mkdir -p ~/.m2
+            printf "%s" "$MAVEN_SETTINGS_XML" > ~/.m2/settings.xml
+          else
+            echo "No MAVEN_SETTINGS_XML provided; skipping."
+          fi
  
       - name: Build & test
         run: mvn ${{ inputs.mvn_goals }}
  
-      - name: Capture project version
-        id: ver
-        run: echo "version=$(mvn -q -Dexec.executable='echo' -Dexec.args='${project.version}' --non-recursive org.codehaus.mojo:exec-maven-plugin:3.1.0:exec)" >> $GITHUB_OUTPUT
- 
-      - name: Name stamp
+      - name: Stamp SHA
         id: setsha
-        run: echo "sha=${GITHUB_SHA}" >> $GITHUB_OUTPUT
+        run: echo "sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
  
-      - name: Upload artifact (jar/war)
+      - name: Upload artifact(s)
         uses: actions/upload-artifact@v4
         with:
-          name: app-${{ steps.ver.outputs.version }}-${{ github.sha }}
+          name: maven-artifacts-${{ steps.setsha.outputs.sha }}
           path: |
             **/target/*.jar
             **/target/*.war
