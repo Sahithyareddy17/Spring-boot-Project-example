@@ -1,0 +1,64 @@
+name: reusable-build-maven
+ 
+on:
+  workflow_call:
+    inputs:
+      java_version:
+        required: false
+        type: string
+        default: "17"
+      mvn_goals:
+        required: false
+        type: string
+        default: "clean verify -B -ntp"
+    secrets:
+      # Optional: pass through if your build needs them (private repos, etc.)
+      MAVEN_SETTINGS_XML:
+        required: false
+    outputs:
+      sha:
+        description: "Commit SHA used for artifact naming"
+        value: ${{ jobs.build.outputs.sha }}
+ 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.setsha.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+ 
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java_version }}
+          cache: maven
+ 
+      - name: (Optional) settings.xml
+        if: secrets.MAVEN_SETTINGS_XML != ''
+        run: |
+          mkdir -p ~/.m2
+          echo "${{ secrets.MAVEN_SETTINGS_XML }}" > ~/.m2/settings.xml
+ 
+      - name: Build & test
+        run: mvn ${{ inputs.mvn_goals }}
+ 
+      - name: Capture project version
+        id: ver
+        run: echo "version=$(mvn -q -Dexec.executable='echo' -Dexec.args='${project.version}' --non-recursive org.codehaus.mojo:exec-maven-plugin:3.1.0:exec)" >> $GITHUB_OUTPUT
+ 
+      - name: Name stamp
+        id: setsha
+        run: echo "sha=${GITHUB_SHA}" >> $GITHUB_OUTPUT
+ 
+      - name: Upload artifact (jar/war)
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ steps.ver.outputs.version }}-${{ github.sha }}
+          path: |
+            **/target/*.jar
+            **/target/*.war
+          if-no-files-found: error
+          retention-days: 7
